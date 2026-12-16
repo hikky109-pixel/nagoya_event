@@ -96,7 +96,11 @@ def load_all_google_sheet_events():
         if not url:
             continue
 
-        events += load_google_sheet_csv(url, source)
+        sheet_events = load_google_sheet_csv(url, source)
+        if source == "spot":
+            for event in sheet_events:
+                event["_from_spot_sheet"] = True
+        events += sheet_events
 
     return events
 

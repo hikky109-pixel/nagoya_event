@@ -143,6 +143,7 @@ def scrape_vantelin_with_health(page, target_date):
     month = target_date.month
     day = target_date.day
     date_regex = re.compile(rf"\b0?{month}/0?{day}\b")
+    next_date_regex = re.compile(r"^\s*\d{1,2}/\d{1,2}\b")
 
     all_tds = soup.select("td")
 
@@ -160,7 +161,7 @@ def scrape_vantelin_with_health(page, target_date):
             if not text:
                 continue
 
-            if date_regex.search(text):
+            if next_date_regex.search(text):
                 break
 
             if "開始" in text or "開場" in text:
@@ -172,11 +173,10 @@ def scrape_vantelin_with_health(page, target_date):
         if not title:
             continue
 
-        if "---" in day_text or BLACKLIST.search(title):
+        start_match = re.search(r"(?:開始|開演)[\s　／]*(\d{1,2}:\d{2})", day_text)
+        if ("---" in day_text and not start_match) or BLACKLIST.search(title):
             print(f"  └ バンテリン除外: {title}")
             continue
-
-        start_match = re.search(r"開始[\s　／]*(\d{1,2}:\d{2})", day_text)
 
         if start_match:
             time_text = start_match.group(1)

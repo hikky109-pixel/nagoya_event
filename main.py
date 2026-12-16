@@ -16,6 +16,7 @@ import logging
 import os
 import re
 import csv
+import unicodedata
 
 import requests
 
@@ -121,11 +122,55 @@ def normalize_events(events, today):
     return events
 
 
+def _event_match_text(value):
+    return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(value or ""))).casefold()
+
+
+def _event_match_venue(value):
+    name = _event_match_text(value)
+    if name.startswith(("バンテリンドーム", "ナゴヤドーム")):
+        return "バンテリンドームナゴヤ"
+    if name.startswith(("クロコくんホール", "日本ガイシホール")):
+        return "クロコくんホール"
+    return name
+
+
+def _venue_promoter_key(event):
+    clock = unicodedata.normalize("NFKC", str(event.get("time") or "")).strip()
+    match = re.fullmatch(r"(\d{1,2}):([0-5]\d)", clock)
+    date_key = normalize_date_text(event.get("date"))
+    venue = _event_match_venue(event.get("venue"))
+    title = _event_match_text(event.get("title"))
+    if not (match and date_key and venue and title) or int(match[1]) > 23:
+        return None
+    return date_key, int(match[1]), int(match[2]), venue, title
+
+
 def dedupe_display_events(events):
+    venue_rows = {}
+    for event in events:
+        key = _venue_promoter_key(event)
+        if (
+            key and not event.get("_from_spot_sheet")
+            and event.get("source") in {"calendar", "劇団四季", "lineup"}
+        ):
+            venue_rows.setdefault(key, event)
+
     unique_events = []
     seen = set()
 
     for event in events:
+        if event.get("_from_spot_sheet") and _venue_promoter_key(event) in venue_rows:
+            logging.info("スポット重複除外（会場公式あり）: %s | %s",
+                         event.get("venue"), event.get("title"))
+            continue
+        if event.get("source") in {"kyodo_tokai", "sundayfolk", "jailhouse"}:
+            venue_event = venue_rows.get(_venue_promoter_key(event))
+            if venue_event is not None:
+                if not venue_event.get("end_time") and event.get("end_time"):
+                    venue_event["end_time"] = event["end_time"]
+                logging.info("会場公式優先: %s | %s", event.get("venue"), event.get("title"))
+                continue
         key = (
             normalize_date_text(event.get("date", "")),
             str(event.get("time", "")).strip(),
