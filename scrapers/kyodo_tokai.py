@@ -26,6 +26,7 @@ MAX_FETCH_ATTEMPTS = 2
 WANTED_VENUES = [
     "IGアリーナ",
     "日本ガイシホール",
+    "クロコくんホール",
     "愛知県芸術劇場",
     "Niterra日本特殊陶業市民会館",
     "岡谷鋼機名古屋公会堂",
@@ -187,9 +188,10 @@ def _parse_calendar_candidates(soup, target_date):
             continue
         for link in row.select('td a[href*="/events/detail/"]'):
             event_url = urljoin(CALENDAR_URL, link.get("href", ""))
-            if not event_url or event_url in seen_urls:
+            key = (event_date, event_url)
+            if not event_url or key in seen_urls:
                 continue
-            seen_urls.add(event_url)
+            seen_urls.add(key)
             candidates.append(
                 {
                     "date": event_date,
@@ -359,6 +361,7 @@ def scrape_kyodo_tokai_with_health(page, target_date):
     health_messages.extend(_diagnostic_messages(attempts, debug_paths, "calendar"))
 
     if debug_paths is not None:
+        health_messages.append(build_admin_warning_message("キョードー東海", {"カレンダー取得失敗": 1}))
         logging.warning("kyodo_calendar_fallback reason=fetch_failed url=%s", calendar_url)
         return (
             _scrape_alphabetical_fallback(page, target_date, health_messages),
@@ -372,6 +375,7 @@ def scrape_kyodo_tokai_with_health(page, target_date):
             "scraper_health_warning: kyodo_tokai calendar month mismatch "
             f"expected={target_date:%Y/%m} actual={actual_month or 'missing'}"
         )
+        health_messages.append(build_admin_warning_message("キョードー東海", {"カレンダー対象月不一致": 1}))
         logging.warning(
             "kyodo_calendar_fallback reason=month_mismatch expected=%s actual=%s",
             target_date.strftime("%Y/%m"),
@@ -389,6 +393,7 @@ def scrape_kyodo_tokai_with_health(page, target_date):
     )
     events = []
     seen_urls = set()
+    detail_failures = 0
     for candidate in candidates:
         event_url = candidate["url"]
         title = candidate["title"]
@@ -418,6 +423,7 @@ def scrape_kyodo_tokai_with_health(page, target_date):
             )
         )
         if detail_debug is not None:
+            detail_failures += 1
             _log_skip("detail_fetch_failed", event_url=event_url, title=title)
             continue
 
@@ -459,6 +465,8 @@ def scrape_kyodo_tokai_with_health(page, target_date):
             detail_title,
         )
 
+    if detail_failures:
+        health_messages.append(build_admin_warning_message("キョードー東海", {"公演詳細の取得失敗": detail_failures}))
     return events, health_messages
 
 

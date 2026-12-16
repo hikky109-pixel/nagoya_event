@@ -144,6 +144,17 @@ def test_calendar_month_url_and_candidates_cover_multiple_same_day_events():
     assert [candidate["date"].day for candidate in candidates] == [4, 5, 5]
 
 
+def test_calendar_keeps_same_detail_url_on_different_days():
+    fixture = (FIXTURES / "kyodo_tokai_3587_case.html").read_text(encoding="utf-8")
+    fixture = fixture.replace("/events/detail/3588", "/events/detail/3587")
+    candidates, _ = kyodo._parse_calendar_candidates(
+        kyodo.BeautifulSoup(fixture, "html.parser"), datetime(2026, 8, 5)
+    )
+
+    shared_url = [event for event in candidates if event["url"].endswith("/3587")]
+    assert [event["date"].day for event in shared_url] == [4, 5]
+
+
 def test_falls_back_to_alphabetical_pages_when_calendar_fetch_fails(
     monkeypatch, tmp_path
 ):
@@ -165,3 +176,4 @@ def test_falls_back_to_alphabetical_pages_when_calendar_fetch_fails(
     assert len(events) == 1
     assert events[0]["venue"] == "Zepp Nagoya"
     assert any("page=calendar" in message for message in messages)
+    assert any("カレンダー取得失敗" in message for message in messages)
