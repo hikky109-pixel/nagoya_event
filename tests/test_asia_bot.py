@@ -257,29 +257,25 @@ def test_feature_flag_disables_read_render_footer_and_test_path(monkeypatch):
         asia.opening_test_event()
 
 
-def test_feature_flag_skips_ajipara_sheet(monkeypatch):
+def test_daily_loaders_skip_retired_asian_para_sources(monkeypatch):
     loaded = []
-    monkeypatch.setattr(config, "ENABLE_AICHI_NAGOYA_2026", False)
-    monkeypatch.setattr(sheet_events, "EVENT_SHEET_SOURCES", ["ajipara", "spot"])
+    monkeypatch.setattr(asia, "ENABLE_AICHI_NAGOYA_2026", True)
     monkeypatch.setattr(
         sheet_events,
         "load_google_sheet_csv",
         lambda url, source: loaded.append(source) or [],
     )
     sheet_events.load_all_google_sheet_events()
-    assert loaded == ["spot"]
+    assert loaded == ["misonoza", "spot"]
 
-
-def test_feature_flag_skips_ajipara_manual_csv(monkeypatch):
-    loaded = []
-    monkeypatch.setattr(main, "aichi_nagoya_2026_enabled", lambda: False)
+    loaded.clear()
     monkeypatch.setattr(
         main,
         "load_csv_events",
         lambda filename, source: loaded.append(filename) or [],
     )
     main.load_non_road_manual_csv_events()
-    assert "ajipara.csv" not in loaded
+    assert loaded == ["misonoza.csv", "shiki.csv", "spot.csv"]
 
 
 def test_other_notice_renderer_is_unchanged():

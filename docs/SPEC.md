@@ -515,16 +515,13 @@ asia_event_content_verified
 asia_event_discord_status
 ```
 
-大会終了後の撤去手順:
+#### 2026-12-21 通常運用からの撤去
 
-1. 実行環境で`ENABLE_AICHI_NAGOYA_2026=false`にする。
-2. BOTをdry-runし、アジア大会・アジパラのSheet/CSV読込、特殊表示、footer、テスト投稿が出ないことを確認する。
-3. 必要なら`WEBHOOK_ASIA`、大会専用起動手順・監視設定を無効化する。
-4. 歴史データとしてbaseline、営業用CSV、テスト、Sheets 3タブを保持または別途アーカイブする。
-5. 完全削除する場合だけ、`tools/event/aichi_nagoya_2026_*.py`、本専用BOTモジュール、
-   `config.py`のフラグ、`main.py`の専用呼出し、Google Sheetsの大会専用タブを対象として確認後に削除する。
-
-通常運用からの撤去は手順1だけで成立し、通常イベントBOTの取得・通知は継続する。
+日次イベントBOTは大会専用のDiscord通知を呼び出さず、旧アジパラのCSVと
+Google Sheetsタブを通常イベントの取得元から外した。
+大会のCSV、Sheetsタブ、専用BOTと監査ツールは過去記録の確認用として保持する。
+運用環境に大会専用のジョブやタイマーが残っている場合は個別に停止する。
+上記の大会通知・短期運用手順は、当時の構成の記録として扱う。
 
 ### 2.7 愛知・名古屋2026公式Results API
 

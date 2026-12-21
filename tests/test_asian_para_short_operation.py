@@ -44,13 +44,12 @@ def test_notice_has_existing_fields_and_no_ticket_information(status):
         assert text not in content
 
 
-def test_six_am_entry_uses_same_sheet_and_never_posts_in_dry_run(monkeypatch, capsys):
+def test_archived_notice_reads_same_sheet_and_never_posts_in_dry_run(monkeypatch, capsys):
     rows = bot.read_operational_csv(ROOT / bot.PARA_CSV_PATH)
     calls = []
     monkeypatch.setattr(bot, "load_asia_operational_google_sheet_events", lambda: calls.append("existing_sheet") or rows)
-    monkeypatch.setattr(main, "DRY_RUN", True)
     monkeypatch.setattr(bot, "send_events", lambda *a, **k: pytest.fail("Discord send attempted"))
-    assert main.send_asia_info(date(2026, 10, 19)) is False
+    assert bot.send_daily_notice(date(2026, 10, 19), dry_run=True) is False
     content = capsys.readouterr().out
     assert calls == ["existing_sheet"]
     assert "アジアパラ大会" in content
