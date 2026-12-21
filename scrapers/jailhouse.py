@@ -3,6 +3,7 @@ from utils import is_wanted_venue
 from bs4 import BeautifulSoup
 from urllib.parse import urljoin
 import re
+import unicodedata
 
 from tools.common.scraper_health import (
     build_admin_warning_message,
@@ -54,6 +55,39 @@ def _jailhouse_health_messages(soup):
             )
         )
     return messages
+
+
+_PERFORMANCE_DATE = re.compile(r"(?<!\d)(\d{4})[年/](\d{1,2})[月/](\d{1,2})(?!\d)")
+_START_CLOCK = re.compile(r"\bSTART\s*:?\s*(AM|PM)\s*(0?[1-9]|1[0-2]):([0-5]\d)(?!\d)", re.IGNORECASE)
+
+
+def _jailhouse_start_time(soup, target_date):
+    target = (target_date.year, target_date.month, target_date.day)
+    dated_starts = []
+    undated_starts = []
+    has_dates = False
+
+    for block in soup.select("div.live-info"):
+        text = unicodedata.normalize("NFKC", block.get_text(" ", strip=True))
+        dates = list(_PERFORMANCE_DATE.finditer(text))
+        if dates:
+            has_dates = True
+        else:
+            undated_starts.extend(_START_CLOCK.finditer(text))
+
+        for index, date_match in enumerate(dates):
+            if tuple(map(int, date_match.groups())) != target:
+                continue
+            end = dates[index + 1].start() if index + 1 < len(dates) else len(text)
+            dated_starts.extend(_START_CLOCK.finditer(text, date_match.end(), end))
+
+    matches = dated_starts if has_dates else undated_starts
+    if not matches or (not has_dates and len(matches) != 1):
+        return "未定"
+
+    ampm, hour, minute = matches[0].groups()
+    hour = int(hour) % 12 + (12 if ampm.upper() == "PM" else 0)
+    return f"{hour:02d}:{minute}"
 
 
 def scrape_jailhouse_with_health(page, target_date):
@@ -119,24 +153,7 @@ def scrape_jailhouse_with_health(page, target_date):
                  "html.parser"
     )
 
-            live_info = detail_soup.select_one("div.live-info")
-            if live_info:
-                detail_text = live_info.get_text(" ", strip=True)
-
-                m = re.search(r"START\s+(AM|PM)\s+(\d+):(\d+)", detail_text)
-
-                if m:
-                    ampm = m.group(1)
-                    hour = int(m.group(2))
-                    minute = int(m.group(3))
-
-                    if ampm == "PM" and hour < 12:
-                        hour += 12
-
-                    if ampm == "AM" and hour == 12:
-                        hour = 0
-
-                    time_text = f"{hour:02d}:{minute:02d}"
+            time_text = _jailhouse_start_time(detail_soup, target_date)
 
         full_title = title
         if artist:
@@ -150,6 +167,8 @@ def scrape_jailhouse_with_health(page, target_date):
             "time": time_text,
             "venue": venue,
             "title": full_title,
+            "_artist": artist,
+            "_promoter_title": title if artist else "",
             "source": "jailhouse",
         })
 

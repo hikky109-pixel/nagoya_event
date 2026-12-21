@@ -15,9 +15,9 @@ except ModuleNotFoundError:
 
 URL = "https://top.meitetsu.co.jp/em/"
 KNOWN_EM_LEVELS = {"emLv01", "emLv02"}
+SUSPENSION_STATUS_MARKERS = ("運転見合せ", "運転見合わせ")
 ABNORMAL_STATUS_MARKERS = (
-    "運転見合せ",
-    "運転見合わせ",
+    *SUSPENSION_STATUS_MARKERS,
     "遅延",
     "一部運休",
     "運休",
@@ -174,6 +174,14 @@ def _parse_meitetsu_status_diagnostics(
         details = _detail_rows(block)
         _merge_important_remarks(block, details)
         lines = details.get("路線", [])
+        sections_by_line: dict[str, list[str]] = {}
+        if not lines and any(marker in status for marker in SUSPENSION_STATUS_MARKERS):
+            for section in details.get("区間", []):
+                line, _, stations = section.partition(" ")
+                if line.endswith("線") and stations:
+                    sections_by_line.setdefault(line, []).append(section)
+            lines = list(sections_by_line)
+
         if not lines:
             issues.append(
                 {
@@ -193,9 +201,11 @@ def _parse_meitetsu_status_diagnostics(
                     "status": status,
                 }
             )
-        body = _alert_body(status, details)
         for line in lines:
-            alert = f"名鉄 {line}: {body}"
+            line_details = details
+            if line in sections_by_line:
+                line_details = {**details, "区間": sections_by_line[line]}
+            alert = f"名鉄 {line}: {_alert_body(status, line_details)}"
             if alert not in alerts:
                 alerts.append(alert)
             if level:

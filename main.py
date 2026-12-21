@@ -146,6 +146,59 @@ def _venue_promoter_key(event):
     return date_key, int(match[1]), int(match[2]), venue, title
 
 
+PROMOTER_SOURCES = {"kyodo_tokai", "sundayfolk", "jailhouse"}
+
+
+def _promoter_title_duplicates(events, venue_rows):
+    rows_by_artist = {}
+    for event in events:
+        if event.get("source") not in PROMOTER_SOURCES or event.get("_from_spot_sheet"):
+            continue
+        key = _venue_promoter_key(event)
+        if key is None:
+            continue
+
+        artist = _event_match_text(event.get("_artist"))
+        title = _event_match_text(event.get("_promoter_title")) if artist else ""
+        artist = artist or key[-1]
+        if not title and artist != key[-1]:
+            continue
+        if title == artist:
+            title = ""
+        rows_by_artist.setdefault((*key[:-1], artist), []).append((event, key, title))
+
+    duplicates = {}
+    for artist_key, rows in rows_by_artist.items():
+        sources = {event["source"] for event, _, _ in rows}
+        titles = {title for _, _, title in rows if title}
+        if len(sources) < 2 or len(sources) != len(rows) or len(titles) != 1:
+            continue
+
+        canonical_key = (*artist_key[:-1], next(iter(titles)))
+        match_keys = {artist_key, canonical_key}
+        match_keys.update(key for _, key, _ in rows)
+        official_matches = {
+            id(official): official
+            for key in match_keys
+            if (official := venue_rows.get(key)) is not None
+        }
+        if len(official_matches) > 1:
+            continue
+
+        if official_matches:
+            kept_event = next(iter(official_matches.values()))
+        else:
+            kept_event = min(
+                (event for event, _, title in rows if title),
+                key=lambda event: event["source"],
+            )
+        duplicates.update(
+            (id(event), kept_event) for event, _, _ in rows if event is not kept_event
+        )
+
+    return duplicates
+
+
 def dedupe_display_events(events):
     venue_rows = {}
     for event in events:
@@ -156,6 +209,7 @@ def dedupe_display_events(events):
         ):
             venue_rows.setdefault(key, event)
 
+    promoter_duplicates = _promoter_title_duplicates(events, venue_rows)
     unique_events = []
     seen = set()
 
@@ -164,12 +218,18 @@ def dedupe_display_events(events):
             logging.info("スポット重複除外（会場公式あり）: %s | %s",
                          event.get("venue"), event.get("title"))
             continue
-        if event.get("source") in {"kyodo_tokai", "sundayfolk", "jailhouse"}:
+        if event.get("source") in PROMOTER_SOURCES:
             venue_event = venue_rows.get(_venue_promoter_key(event))
-            if venue_event is not None:
-                if not venue_event.get("end_time") and event.get("end_time"):
-                    venue_event["end_time"] = event["end_time"]
-                logging.info("会場公式優先: %s | %s", event.get("venue"), event.get("title"))
+            kept_event = venue_event or promoter_duplicates.get(id(event))
+            if kept_event is not None:
+                if not kept_event.get("end_time") and event.get("end_time"):
+                    kept_event["end_time"] = event["end_time"]
+                message = (
+                    "主催者重複除外"
+                    if kept_event.get("source") in PROMOTER_SOURCES
+                    else "会場公式優先"
+                )
+                logging.info("%s: %s | %s", message, event.get("venue"), event.get("title"))
                 continue
         key = (
             normalize_date_text(event.get("date", "")),

@@ -3,6 +3,7 @@ from pathlib import Path
 from datetime import datetime
 from urllib.parse import urljoin
 import re
+import unicodedata
 
 from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
@@ -74,6 +75,40 @@ def _sundayfolk_health_messages(soup):
     return messages
 
 
+_PERFORMANCE_DATE = re.compile(r"(?<!\d)(\d{4}/\d{1,2}/\d{1,2})(?!\d)")
+_CLOCK = r"(?<!\d)(?:[01]?\d|2[0-3]):[0-5]\d(?!\d)"
+_START = r"(?:開演|開始|START)"
+_OPEN = r"(?:開場|OPEN)"
+_START_CLOCK = re.compile(
+    rf"{_START}\s*:?\s*({_CLOCK})|({_CLOCK})\s*{_START}", re.IGNORECASE,
+)
+_OPEN_CLOCK = re.compile(
+    rf"{_OPEN}\s*:?\s*{_CLOCK}|{_CLOCK}\s*{_OPEN}", re.IGNORECASE,
+)
+
+
+def _sundayfolk_start_times(schedule, target_date):
+    text = unicodedata.normalize("NFKC", schedule.get_text(" ", strip=True))
+    parts = _PERFORMANCE_DATE.split(text)
+    target = (target_date.year, target_date.month, target_date.day)
+    times = []
+    for date_text, details in zip(parts[1::2], parts[2::2]):
+        if tuple(map(int, date_text.split("/"))) != target:
+            continue
+
+        labelled_starts = [match[1] or match[2] for match in _START_CLOCK.finditer(details)]
+        if labelled_starts:
+            times.extend(labelled_starts)
+            continue
+
+        # The standard schedule prints the bare start first and the opening in parentheses.
+        start = re.search(_CLOCK, _OPEN_CLOCK.sub("", details))
+        if start:
+            times.append(start.group())
+
+    return times
+
+
 def scrape_sundayfolk_with_health(page, target_date):
     events = []
     health_messages = []
@@ -131,6 +166,8 @@ def scrape_sundayfolk_with_health(page, target_date):
             continue
 
         title = artist
+        artist_text = artist
+        subtitle = ""
         performances = []
 
         try:
@@ -153,36 +190,12 @@ def scrape_sundayfolk_with_health(page, target_date):
             # 日時・会場ブロック
             info_blocks = detail_soup.select("p.livloginfo_gaiyo")
 
-            if len(info_blocks) >= 1:
-                date_text = info_blocks[0].get_text("\n", strip=True)
+            if info_blocks:
+                performances = [
+                    {"time": clock}
+                    for clock in _sundayfolk_start_times(info_blocks[0], target_date)
+                ]
 
-                lines = date_text.splitlines()
-
-                for i, line in enumerate(lines):
-                    date_match = re.search(r"(\d{4}/\d{2}/\d{2})", line)
-                    if not date_match:
-                        continue
-
-                    # まず同じ行の時間を見る
-                    time_match = re.search(r"(\d{1,2}:\d{2})", line)
-
-                    # 同じ行になければ次の行を見る
-                    if not time_match and i + 1 < len(lines):
-                        time_match = re.search(r"(\d{1,2}:\d{2})", lines[i + 1])
-
-                    if not time_match:
-                        continue
-
-                    perf_date = datetime.strptime(
-                        date_match.group(1),
-                        "%Y/%m/%d"
-                    ).date()
-
-                    if perf_date == target_date.date():
-                        performances.append({
-                            "time": time_match.group(1)
-                        })                        
-                        
             if len(info_blocks) >= 2:
                 detail_venue = info_blocks[1].get_text(" ", strip=True)
                 if detail_venue:
@@ -198,6 +211,8 @@ def scrape_sundayfolk_with_health(page, target_date):
                     "time": perf["time"],
                     "venue": venue,
                     "title": title,
+                    "_artist": artist_text,
+                    "_promoter_title": subtitle,
                     "source": "sundayfolk",
                 })
         else:
@@ -206,6 +221,8 @@ def scrape_sundayfolk_with_health(page, target_date):
                 "time": "未定",
                 "venue": venue,
                 "title": title,
+                "_artist": artist_text,
+                "_promoter_title": subtitle,
                 "source": "sundayfolk",
             })
 
