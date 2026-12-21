@@ -1,0 +1,159 @@
+diff --git a/docs/SPEC.md b/docs/SPEC.md
+index dd987aeceaf582a634277a54d5fec4b3c4d43dae..29cb4313a37df962b2987274ad7739eb4f97975a 100644
+--- a/docs/SPEC.md
++++ b/docs/SPEC.md
+@@ -515,16 +515,13 @@ asia_event_content_verified
+ asia_event_discord_status
+ ```
+ 
+-大会終了後の撤去手順:
++#### 2026-12-21 通常運用からの撤去
+ 
+-1. 実行環境で`ENABLE_AICHI_NAGOYA_2026=false`にする。
+-2. BOTをdry-runし、アジア大会・アジパラのSheet/CSV読込、特殊表示、footer、テスト投稿が出ないことを確認する。
+-3. 必要なら`WEBHOOK_ASIA`、大会専用起動手順・監視設定を無効化する。
+-4. 歴史データとしてbaseline、営業用CSV、テスト、Sheets 3タブを保持または別途アーカイブする。
+-5. 完全削除する場合だけ、`tools/event/aichi_nagoya_2026_*.py`、本専用BOTモジュール、
+-   `config.py`のフラグ、`main.py`の専用呼出し、Google Sheetsの大会専用タブを対象として確認後に削除する。
+-
+-通常運用からの撤去は手順1だけで成立し、通常イベントBOTの取得・通知は継続する。
++日次イベントBOTは大会専用のDiscord通知を呼び出さず、旧アジパラのCSVと
++Google Sheetsタブを通常イベントの取得元から外した。
++大会のCSV、Sheetsタブ、専用BOTと監査ツールは過去記録の確認用として保持する。
++運用環境に大会専用のジョブやタイマーが残っている場合は個別に停止する。
++上記の大会通知・短期運用手順は、当時の構成の記録として扱う。
+ 
+ ### 2.7 愛知・名古屋2026公式Results API
+ 
+diff --git a/main.py b/main.py
+index 1794f8ca67e17ebeb919f078e2ac608cc141f721..9ef0288ba1a66bb66bc8603cd92fc84dea926925 100644
+--- a/main.py
++++ b/main.py
+@@ -50,11 +50,6 @@ from scrapers.utils.google_sheet_events import (
+ )
+ from scrapers.utils.road_validation import is_road_event_seasonally_valid
+ from tools.location.sync_placeinfo_review_sheet import sync_placeinfo_review_sheet
+-from tools.event.aichi_nagoya_2026_bot import (
+-    is_enabled as aichi_nagoya_2026_enabled,
+-    is_para_operation,
+-    send_daily_notice as send_aichi_nagoya_2026_notice,
+-)
+ 
+ JST = timezone(timedelta(hours=9))
+ DRY_RUN = False
+@@ -391,8 +386,6 @@ def load_non_road_manual_csv_events():
+     events += load_csv_events("misonoza.csv", "misonoza")
+     events += load_csv_events("shiki.csv", "shiki")
+     events += load_csv_events("spot.csv", "spot")
+-    if aichi_nagoya_2026_enabled() and not is_para_operation():
+-        events += load_csv_events("ajipara.csv", "ajipara")
+ 
+     return events
+ 
+@@ -633,10 +626,6 @@ def send_cruise_info(target_date):
+     )
+ 
+ 
+-def send_asia_info(target_date):
+-    return send_aichi_nagoya_2026_notice(target_date, dry_run=DRY_RUN)
+-
+-
+ def sort_road_events(events):
+     category_rank = {category: index for index, category in enumerate(ROAD_CATEGORY_ORDER)}
+ 
+@@ -894,12 +883,6 @@ def main():
+         print("[WARN] クルーズ船Discord送信失敗")
+         logging.exception("クルーズ船Discord送信失敗")
+ 
+-    try:
+-        send_asia_info(today)
+-    except Exception:
+-        print("[WARN] アジア大会Discord送信失敗")
+-        logging.exception("アジア大会Discord送信失敗")
+-
+     try:
+         sync_csv_to_sheet("csv_events/misonoza.csv", "御園座")
+         print("Synced csv_events/misonoza.csv to 御園座 sheet")
+diff --git a/scrapers/utils/google_sheet_events.py b/scrapers/utils/google_sheet_events.py
+index 1d3db18ec862e78019793adb7c4885c58b8f343e..02308044d19d30f302c7a26aef0f2dd9409baeba 100644
+--- a/scrapers/utils/google_sheet_events.py
++++ b/scrapers/utils/google_sheet_events.py
+@@ -50,7 +50,6 @@ ROAD_FALLBACK_KEY_COLUMNS = ["date", "venue", "note", "source", "url"]
+ SHEET_URLS = {
+     'misonoza': 'https://docs.google.com/spreadsheets/d/12MNpRn0Krk3WVRFoj37bST2fXBGnomeQ-DQ4N9VA-7c/gviz/tq?tqx=out:csv&sheet=%E5%BE%A1%E5%9C%92%E5%BA%A7',
+     'spot': 'https://docs.google.com/spreadsheets/d/12MNpRn0Krk3WVRFoj37bST2fXBGnomeQ-DQ4N9VA-7c/gviz/tq?tqx=out:csv&sheet=%E3%82%B9%E3%83%9D%E3%83%83%E3%83%88',
+-    'ajipara': 'https://docs.google.com/spreadsheets/d/12MNpRn0Krk3WVRFoj37bST2fXBGnomeQ-DQ4N9VA-7c/gviz/tq?tqx=out:csv&sheet=%E3%82%A2%E3%82%B8%E3%83%91%E3%83%A9',
+     'road': 'https://docs.google.com/spreadsheets/d/12MNpRn0Krk3WVRFoj37bST2fXBGnomeQ-DQ4N9VA-7c/gviz/tq?tqx=out:csv&sheet=%E9%81%93%E8%B7%AF%E6%83%85%E5%A0%B1',
+ }
+ EVENT_SHEET_SOURCES = [source for source in SHEET_URLS if source != "road"]
+@@ -87,11 +86,8 @@ def load_google_sheet_csv(url, default_source):
+ 
+ def load_all_google_sheet_events():
+     events = []
+-    from config import ENABLE_AICHI_NAGOYA_2026, ASIAN_PARA_SHORT_OPERATION
+ 
+     for source in EVENT_SHEET_SOURCES:
+-        if source == "ajipara" and (not ENABLE_AICHI_NAGOYA_2026 or ASIAN_PARA_SHORT_OPERATION):
+-            continue
+         url = SHEET_URLS.get(source)
+         if not url:
+             continue
+diff --git a/tests/test_asia_bot.py b/tests/test_asia_bot.py
+index 24b02e4c6b9dc8403d6382cbb19a6a5f21918f35..cc4c5230fa4e9677fc8f55cd50a31592718e17bc 100644
+--- a/tests/test_asia_bot.py
++++ b/tests/test_asia_bot.py
+@@ -257,29 +257,25 @@ def test_feature_flag_disables_read_render_footer_and_test_path(monkeypatch):
+         asia.opening_test_event()
+ 
+ 
+-def test_feature_flag_skips_ajipara_sheet(monkeypatch):
++def test_daily_loaders_skip_retired_asian_para_sources(monkeypatch):
+     loaded = []
+-    monkeypatch.setattr(config, "ENABLE_AICHI_NAGOYA_2026", False)
+-    monkeypatch.setattr(sheet_events, "EVENT_SHEET_SOURCES", ["ajipara", "spot"])
++    monkeypatch.setattr(asia, "ENABLE_AICHI_NAGOYA_2026", True)
+     monkeypatch.setattr(
+         sheet_events,
+         "load_google_sheet_csv",
+         lambda url, source: loaded.append(source) or [],
+     )
+     sheet_events.load_all_google_sheet_events()
+-    assert loaded == ["spot"]
++    assert loaded == ["misonoza", "spot"]
+ 
+-
+-def test_feature_flag_skips_ajipara_manual_csv(monkeypatch):
+-    loaded = []
+-    monkeypatch.setattr(main, "aichi_nagoya_2026_enabled", lambda: False)
++    loaded.clear()
+     monkeypatch.setattr(
+         main,
+         "load_csv_events",
+         lambda filename, source: loaded.append(filename) or [],
+     )
+     main.load_non_road_manual_csv_events()
+-    assert "ajipara.csv" not in loaded
++    assert loaded == ["misonoza.csv", "shiki.csv", "spot.csv"]
+ 
+ 
+ def test_other_notice_renderer_is_unchanged():
+diff --git a/tests/test_asian_para_short_operation.py b/tests/test_asian_para_short_operation.py
+index 7098e45c30e7bb3d829ee48ef17ff2c1a0af4364..ba92412e8c20f40d35ed633800d7f8fb813d1ddd 100644
+--- a/tests/test_asian_para_short_operation.py
++++ b/tests/test_asian_para_short_operation.py
+@@ -44,13 +44,12 @@ def test_notice_has_existing_fields_and_no_ticket_information(status):
+         assert text not in content
+ 
+ 
+-def test_six_am_entry_uses_same_sheet_and_never_posts_in_dry_run(monkeypatch, capsys):
++def test_archived_notice_reads_same_sheet_and_never_posts_in_dry_run(monkeypatch, capsys):
+     rows = bot.read_operational_csv(ROOT / bot.PARA_CSV_PATH)
+     calls = []
+     monkeypatch.setattr(bot, "load_asia_operational_google_sheet_events", lambda: calls.append("existing_sheet") or rows)
+-    monkeypatch.setattr(main, "DRY_RUN", True)
+     monkeypatch.setattr(bot, "send_events", lambda *a, **k: pytest.fail("Discord send attempted"))
+-    assert main.send_asia_info(date(2026, 10, 19)) is False
++    assert bot.send_daily_notice(date(2026, 10, 19), dry_run=True) is False
+     content = capsys.readouterr().out
+     assert calls == ["existing_sheet"]
+     assert "アジアパラ大会" in content
