@@ -50,7 +50,6 @@ ROAD_FALLBACK_KEY_COLUMNS = ["date", "venue", "note", "source", "url"]
 SHEET_URLS = {
     'misonoza': 'https://docs.google.com/spreadsheets/d/12MNpRn0Krk3WVRFoj37bST2fXBGnomeQ-DQ4N9VA-7c/gviz/tq?tqx=out:csv&sheet=%E5%BE%A1%E5%9C%92%E5%BA%A7',
     'spot': 'https://docs.google.com/spreadsheets/d/12MNpRn0Krk3WVRFoj37bST2fXBGnomeQ-DQ4N9VA-7c/gviz/tq?tqx=out:csv&sheet=%E3%82%B9%E3%83%9D%E3%83%83%E3%83%88',
-    'ajipara': 'https://docs.google.com/spreadsheets/d/12MNpRn0Krk3WVRFoj37bST2fXBGnomeQ-DQ4N9VA-7c/gviz/tq?tqx=out:csv&sheet=%E3%82%A2%E3%82%B8%E3%83%91%E3%83%A9',
     'road': 'https://docs.google.com/spreadsheets/d/12MNpRn0Krk3WVRFoj37bST2fXBGnomeQ-DQ4N9VA-7c/gviz/tq?tqx=out:csv&sheet=%E9%81%93%E8%B7%AF%E6%83%85%E5%A0%B1',
 }
 EVENT_SHEET_SOURCES = [source for source in SHEET_URLS if source != "road"]
@@ -87,11 +86,8 @@ def load_google_sheet_csv(url, default_source):
 
 def load_all_google_sheet_events():
     events = []
-    from config import ENABLE_AICHI_NAGOYA_2026
 
     for source in EVENT_SHEET_SOURCES:
-        if source == "ajipara" and not ENABLE_AICHI_NAGOYA_2026:
-            continue
         url = SHEET_URLS.get(source)
         if not url:
             continue

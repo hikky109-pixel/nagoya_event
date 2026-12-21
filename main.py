@@ -50,10 +50,6 @@ from scrapers.utils.google_sheet_events import (
 )
 from scrapers.utils.road_validation import is_road_event_seasonally_valid
 from tools.location.sync_placeinfo_review_sheet import sync_placeinfo_review_sheet
-from tools.event.aichi_nagoya_2026_bot import (
-    is_enabled as aichi_nagoya_2026_enabled,
-    send_daily_notice as send_aichi_nagoya_2026_notice,
-)
 
 JST = timezone(timedelta(hours=9))
 DRY_RUN = False
@@ -390,8 +386,6 @@ def load_non_road_manual_csv_events():
     events += load_csv_events("misonoza.csv", "misonoza")
     events += load_csv_events("shiki.csv", "shiki")
     events += load_csv_events("spot.csv", "spot")
-    if aichi_nagoya_2026_enabled():
-        events += load_csv_events("ajipara.csv", "ajipara")
 
     return events
 
@@ -630,10 +624,6 @@ def send_cruise_info(target_date):
         render_item=render_cruise_notice_item,
         label="クルーズ船",
     )
-
-
-def send_asia_info(target_date):
-    return send_aichi_nagoya_2026_notice(target_date, dry_run=DRY_RUN)
 
 
 def sort_road_events(events):
@@ -892,12 +882,6 @@ def main():
     except Exception:
         print("[WARN] クルーズ船Discord送信失敗")
         logging.exception("クルーズ船Discord送信失敗")
-
-    try:
-        send_asia_info(today)
-    except Exception:
-        print("[WARN] アジア大会Discord送信失敗")
-        logging.exception("アジア大会Discord送信失敗")
 
     try:
         sync_csv_to_sheet("csv_events/misonoza.csv", "御園座")
