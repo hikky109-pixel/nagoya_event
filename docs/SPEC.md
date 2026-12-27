@@ -51,6 +51,8 @@ Google SheetsのイベントDB IDは既存の `GOOGLE_SHEET_ID`、または `scr
 
 通常運用のDiscord投稿では、`道路情報` Google Sheetsを正本として読む。Sheets取得に失敗した場合のみ `csv_events/road.csv` へfallbackする。テストや手元確認で明示的にCSVパスを渡した場合は、そのCSVだけを読む。
 
+毎月1日、朝の通常投稿の後に当月のオービス行が追加された場合は、同じ作業ディレクトリと環境設定で `.venv/bin/python main.py --orbis-followup` を実行できる。追報は `道路情報` シートの当日分のオービスだけを読み、朝の投稿と過去の追報で送った会場・件名を除く。月初以外、朝の記録がない場合、追加がない場合は投稿しない。道路情報シートの同期・過去ログ退避は通常実行時に行う。追報は当月データの投入完了を確認してから実行する。送信後にプロセスが中断され、送信記録の保存に失敗した場合は、再実行前にDiscordを確認する。
+
 重点取締OCRでは、交通安全運動など季節・期間名を含む定型イベントについて、`data/road/traffic_safety_campaigns.yml` の実施期間と取得対象日を照合する。期間外の `春の全国交通安全運動期間中の交通指導取締り` は本番採用しない。OCR誤認を `春` から `夏` などへ機械置換することは禁止する。不整合時は `road_ocr: rejected seasonal mismatch ...` を出力し、CSV生成、Google Sheets同期、Discord投稿の各入口で防御的に除外する。
 
 `道路情報` Google Sheets同期はsafe upsert方式である。同期前に既存Sheetを読み、CSV由来の新規行は追加し、既存行は `sync_key` 優先で突合する。`sync_key` がない旧行は、重複しない場合のみ `date + venue + note + source + url` をfallback keyとして照合する。CSV由来行の `sync_key` は `date + venue + title + note + source + url` から生成する。
