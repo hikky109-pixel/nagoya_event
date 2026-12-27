@@ -16,6 +16,8 @@ import logging
 import os
 import re
 import csv
+import json
+from fcntl import LOCK_EX, flock
 import unicodedata
 
 import requests
@@ -694,9 +696,7 @@ def build_road_message(events, target_date):
     return message.rstrip()
 
 
-def send_road_traffic_info(target_date):
-    road_events = load_road_events(target_date)
-
+def _post_road_events(road_events, target_date):
     if not road_events:
         print("道路交通情報: 当日データなしのため送信スキップ")
         logging.info("道路交通情報: 当日データなしのため送信スキップ")
@@ -722,6 +722,60 @@ def send_road_traffic_info(target_date):
     print("道路交通情報Discord送信成功")
     logging.info("道路交通情報Discord送信成功: %s件", len(road_events))
     return True
+
+
+
+def _orbis_key(event):
+    return event["venue"], event["title"]
+
+
+def send_road_traffic_info(target_date, *, orbis_followup=False):
+    if isinstance(target_date, datetime):
+        target_date = target_date.date()
+    if target_date.day != 1:
+        if orbis_followup:
+            return False
+        return _post_road_events(load_road_events(target_date), target_date)
+
+    if DRY_RUN:
+        events = load_road_events(target_date)
+        if orbis_followup:
+            events = [row for row in events if row["note"] == "オービス"]
+        return _post_road_events(events, target_date)
+
+    state_path = LOG_DIR / f"road-orbis-{target_date.isoformat()}.json"
+    with state_path.with_suffix(".lock").open("a") as lock:
+        flock(lock, LOCK_EX)
+        if orbis_followup:
+            if not state_path.exists():
+                logging.warning("オービス追報: 朝の道路投稿記録がないため送信スキップ")
+                return False
+            posted = {tuple(key) for key in json.loads(state_path.read_text(encoding="utf-8"))}
+            rows = _filter_road_events_for_date(
+                load_road_google_sheet_events(), _road_target_strings(target_date)
+            )
+            fresh = {}
+            for row in rows:
+                if row["note"] == "オービス" and _orbis_key(row) not in posted:
+                    fresh.setdefault(_orbis_key(row), row)
+            if not fresh or not _post_road_events(list(fresh.values()), target_date):
+                return False
+            posted.update(fresh)
+            sent = True
+        else:
+            rows = load_road_events(target_date)
+            sent = _post_road_events(rows, target_date)
+            if rows and not sent:
+                return False
+            posted = {_orbis_key(row) for row in rows if row["note"] == "オービス"}
+            if state_path.exists():
+                posted.update(tuple(key) for key in json.loads(state_path.read_text(encoding="utf-8")))
+
+        temporary = state_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(sorted(posted), ensure_ascii=False), encoding="utf-8")
+        temporary.replace(state_path)
+        return sent
+
 
 
 def main():
@@ -923,4 +977,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--orbis-followup"]:
+        send_road_traffic_info(datetime.now(JST).date(), orbis_followup=True)
+    else:
+        main()
