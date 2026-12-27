@@ -729,7 +729,7 @@ def _orbis_key(event):
     return event["venue"], event["title"]
 
 
-def send_road_traffic_info(target_date, *, orbis_followup=False):
+def send_road_traffic_info(target_date, *, orbis_followup=False, scheduled=False):
     if isinstance(target_date, datetime):
         target_date = target_date.date()
     if target_date.day != 1:
@@ -747,6 +747,9 @@ def send_road_traffic_info(target_date, *, orbis_followup=False):
     with state_path.with_suffix(".lock").open("a") as lock:
         flock(lock, LOCK_EX)
         if orbis_followup:
+            completed_path = state_path.with_suffix(".done")
+            if scheduled and completed_path.exists():
+                return False
             if not state_path.exists():
                 logging.warning("オービス追報: 朝の道路投稿記録がないため送信スキップ")
                 return False
@@ -774,6 +777,8 @@ def send_road_traffic_info(target_date, *, orbis_followup=False):
         temporary = state_path.with_suffix(".tmp")
         temporary.write_text(json.dumps(sorted(posted), ensure_ascii=False), encoding="utf-8")
         temporary.replace(state_path)
+        if scheduled and orbis_followup:
+            completed_path.touch()
         return sent
 
 
@@ -976,8 +981,18 @@ def main():
         logging.exception("PlaceInfoレビューGoogle Sheets同期失敗")
 
 
+def run_orbis_followup_batch(now=None):
+    now = datetime.now(JST) if now is None else now.astimezone(JST)
+    minutes = now.hour * 60 + now.minute
+    if now.day == 1 and 630 <= minutes <= 1080 and now.minute in {0, 30}:
+        return send_road_traffic_info(now.date(), orbis_followup=True, scheduled=True)
+    return False
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--orbis-followup"]:
         send_road_traffic_info(datetime.now(JST).date(), orbis_followup=True)
+    elif sys.argv[1:] == ["--orbis-followup-batch"]:
+        run_orbis_followup_batch()
     else:
         main()
