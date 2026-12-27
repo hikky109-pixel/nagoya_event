@@ -22,6 +22,19 @@
 - 初回は2027年1月1日。MUSEの対象月・追加件数、当日分がある場合のOracle追報、次の試行で重複投稿しないことを確認する。実投稿は未確認。
 - ChatGPT側の県警監視タスクは初回確認まで予備として残す。MUSEの投入とOracleの動作を確認した後に削除を判断する。
 
+## 作業記録と次回確認（2026-12-27）
+
+- Oracle版は [PR #3](https://github.com/hikky109-pixel/nagoya_event/pull/3) の `f08f876`。本番ブランチは `deploy/oracle-20261216`。実機でfast-forwardと `.venv/bin/python -m py_compile main.py` を確認した。
+- cronは既存の朝6時ジョブと同じ `.bashrc` を読み、`cron.log` に出力する。実際のシート確認時間はコードがJSTで判定する。
+
+```cron
+*/30 * 1 * * cd /home/ubuntu/nagoya_event && /bin/bash -lc 'source /home/ubuntu/.bashrc && /home/ubuntu/nagoya_event/.venv/bin/python main.py --orbis-followup-batch' >> /home/ubuntu/nagoya_event/cron.log 2>&1
+```
+
+- Mac版は [PR #4](https://github.com/hikky109-pixel/nagoya_event/pull/4) の `0b39c3a`。Macのローカル `main` をfast-forwardし、`origin/main` と一致することを確認した。`main.py` はOracle稼働版と同じ内容。仕様は `docs/SPEC.md` に反映した。
+- 模擬シートで確認済みの項目は、実行時間帯、未投入時の再試行、重複抑止、追報成功後の停止。2027年1月1日は、朝の記録、MUSEの投入結果、当日分がある場合のDiscord追報、次の確認枠で重複しないことを確認する。
+- 予定がある日に追報が出なければ、当月PDFの取得結果、シートの当日分、Oracleの朝の記録とログの順で確認する。MUSEが取得に失敗した場合は半自動ボタンから再試行し、対象月と追加件数を報告する。ChatGPT側の県警監視は初回の運用確認後に削除を判断する。
+
 ## 補足
 - 「オービス_可搬式」シートは場所辞書（category/city/road/direction/location/note）。2026-12-27に12月予定57行をcategory=可搬式予定で追加済み。要否は未確認。
 - 場所は市区町村単位（ときに路線名）で、詳細地点・時刻は公表なし。「予告なく変更」あり。
