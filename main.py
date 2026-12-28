@@ -329,9 +329,38 @@ def _is_empty_time(value):
     return not value or value in ("未定", "時間情報なし")
 
 
-def format_event_time(event):
+def _overnight_start(event):
+    start = str(event.get("time", "")).strip()
+    return re.fullmatch(r"0?[0-5]:[0-5][0-9](?::[0-5][0-9])?", start) is not None
+
+
+def prepare_business_day_events(events, business_day):
+    tomorrow = business_day + timedelta(days=1)
+    daytime = [
+        event for event in filter_events_by_date(events, business_day)
+        if not _overnight_start(event)
+    ]
+    overnight = [
+        event for event in filter_events_by_date(events, tomorrow)
+        if _overnight_start(event)
+    ]
+
+    def overnight_sort_key(event):
+        hour, minute, *seconds = map(int, str(event["time"]).strip().split(":"))
+        return hour, minute, next(iter(seconds), 0), event.get("venue", ""), event.get("title", "")
+
+    return dedupe_display_events(sort_events(daytime) + sorted(overnight, key=overnight_sort_key))
+
+
+def format_event_time(event, business_day=None):
     time_text = str(event.get("time", "")).strip()
     end_time = str(event.get("end_time", "")).strip()
+
+    if business_day is not None:
+        tomorrow = business_day + timedelta(days=1)
+        if normalize_date_text(event.get("date")) == tomorrow.isoformat() and _overnight_start(event):
+            hour, minute, *_ = map(int, time_text.split(":"))
+            time_text = f"翌{hour:02d}:{minute:02d}"
 
     has_time = not _is_empty_time(time_text)
     has_end_time = not _is_empty_time(end_time)
@@ -798,25 +827,18 @@ def main():
         browser = p.chromium.launch(headless=True)
         page = browser.new_page()
 
-        vantelin_events, vantelin_messages = scrape_vantelin_with_health(page, today)
-        events += vantelin_events
-        handle_scraper_health_messages(vantelin_messages)
-        logging.info("バンテリン取得完了")
-
-        jailhouse_events, jailhouse_messages = scrape_jailhouse_with_health(page, today)
-        events += jailhouse_events
-        handle_scraper_health_messages(jailhouse_messages)
-        logging.info("JAILHOUSE取得完了")
-
-        sundayfolk_events, sundayfolk_messages = scrape_sundayfolk_with_health(page, today)
-        events += sundayfolk_events
-        handle_scraper_health_messages(sundayfolk_messages)
-        logging.info("サンデーフォーク取得完了")
-
-        kyodo_events, kyodo_messages = scrape_kyodo_tokai_with_health(page, today)
-        events += kyodo_events
-        handle_scraper_health_messages(kyodo_messages)
-        logging.info("キョードー東海取得完了")
+        daily_scrapers = (
+            ("バンテリン", scrape_vantelin_with_health),
+            ("JAILHOUSE", scrape_jailhouse_with_health),
+            ("サンデーフォーク", scrape_sundayfolk_with_health),
+            ("キョードー東海", scrape_kyodo_tokai_with_health),
+        )
+        for target in (today, today + timedelta(days=1)):
+            for name, scrape in daily_scrapers:
+                rows, health_messages = scrape(page, target)
+                events += rows
+                handle_scraper_health_messages(health_messages)
+                logging.info("%s取得完了: %s", name, target.date())
 
         misonoza_events, misonoza_messages = scrape_misonoza_with_notifications(page, today)
         misonoza_events = dedupe_misonoza_events(misonoza_events)
@@ -864,19 +886,19 @@ def main():
 
     run_scraper_health_dashboard()
 
-    manual_events = filter_events_by_date(load_non_road_manual_csv_events(), today)
+    manual_events = load_non_road_manual_csv_events()
     events += manual_events
-    logging.info(f"手入力CSV取得完了: {len(manual_events)}件")
+    logging.info("手入力CSV取得完了: %s件", len(manual_events))
 
-    all_google_sheet_events = load_all_google_sheet_events()
-    google_sheet_events = filter_events_by_date(all_google_sheet_events, today)
+    google_sheet_events = [
+        event for event in load_all_google_sheet_events() if event.get("date")
+    ]
     events += google_sheet_events
-    logging.info(f"Googleスプレッドシート取得完了: 全{len(all_google_sheet_events)}件 / 今日{len(google_sheet_events)}件")
+    logging.info("Googleスプレッドシート取得完了: %s件", len(google_sheet_events))
 
     events = normalize_events(events, today)
-    today_events = filter_events_by_date(events, today)
-    today_events = sort_events(today_events)
-    today_events = dedupe_display_events(today_events)
+    business_day = today.date()
+    today_events = prepare_business_day_events(events, business_day)
 
     save_daily_debug_log(today_events, today)
 
@@ -899,7 +921,7 @@ def main():
         artists = e["title"].split("|")[0].strip()
 
         message += (
-            f"📢 {format_event_time(e)}\n\n"
+            f"📢 {format_event_time(e, business_day)}\n\n"
             f"📍 {e['venue']}\n\n"
             f"🎺 {artists}\n\n"
             f"────────────\n\n"
