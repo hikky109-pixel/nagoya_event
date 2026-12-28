@@ -94,6 +94,10 @@ def load_all_google_sheet_events():
 
         sheet_events = load_google_sheet_csv(url, source)
         if source == "spot":
+            sheet_events = [
+                event for event in sheet_events
+                if event["status"].casefold() == "confirmed"
+            ]
             for event in sheet_events:
                 event["_from_spot_sheet"] = True
         events += sheet_events

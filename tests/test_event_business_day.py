@@ -51,3 +51,30 @@ def test_overnight_spot_defers_to_venue():
     spot = event("2027-01-05", "00:00", "同じ公演", _from_spot_sheet=True)
     official = event("2027-01-05", "00:00", "同じ公演", source="calendar")
     assert prepare_business_day_events([spot, official], date(2027, 1, 4)) == [official]
+
+
+def test_spot_sheet_requires_confirmation(monkeypatch):
+    import scrapers.utils.google_sheet_events as sheets
+
+    class Response:
+        text = (
+            "date,time,venue,title,status\n"
+            "2027-01-05,00:00,熱田神宮,初えびす, Confirmed \n"
+            "2027-01-05,00:00,熱田神宮,下書き,draft\n"
+            "2027-01-05,00:00,熱田神宮,中止,cancelled\n"
+            "2027-01-05,00:00,熱田神宮,既存の停止,skip\n"
+            "2027-01-05,00:00,熱田神宮,空欄,\n"
+            "2027-01-05,00:00,熱田神宮,入力ミス,confirmd\n"
+        )
+
+        def raise_for_status(self):
+            pass
+
+    monkeypatch.setattr(sheets, "EVENT_SHEET_SOURCES", ["spot", "misonoza"])
+    monkeypatch.setattr(sheets.requests, "get", lambda *args, **kwargs: Response())
+    events = sheets.load_all_google_sheet_events()
+    spot_titles = [event["title"] for event in events if event.get("_from_spot_sheet")]
+    other_titles = [event["title"] for event in events if not event.get("_from_spot_sheet")]
+
+    assert spot_titles == ["初えびす"]
+    assert other_titles == ["初えびす", "下書き", "中止", "空欄", "入力ミス"]
