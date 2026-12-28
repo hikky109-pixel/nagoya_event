@@ -67,6 +67,7 @@ ROAD_CATEGORY_ORDER = [
     "工事",
     "取締",
     "オービス",
+    "スポット",
     "イベント",
 ]
 ROAD_CATEGORY_ICONS = {
@@ -76,6 +77,7 @@ ROAD_CATEGORY_ICONS = {
     "工事": "👷",
     "取締": "🚓",
     "オービス": "📷",
+    "スポット": "📌",
     "イベント": "🎪",
 }
 LOG_DIR = Path(os.getenv("EVENT_BOT_LOG_DIR", PROJECT_ROOT / "logs"))
@@ -729,6 +731,8 @@ def build_road_message(events, target_date):
         for event in category_events:
             venue = event.get("venue", "").strip()
             title = event.get("title", "").strip()
+            if category == "スポット" and not _is_empty_time(event.get("time")):
+                title = f"{format_event_time(event)} {title}"
 
             if category == "重点取締" and venue == "愛知県内":
                 message += f"・{title}\n"

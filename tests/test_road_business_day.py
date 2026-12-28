@@ -47,3 +47,18 @@ def test_monthly_orbis_followup_uses_business_day_and_deduplicates(monkeypatch, 
     assert main.send_road_traffic_info(business_day, orbis_followup=True)
     assert [(row["date"], row["time"]) for row in posts] == [("2027-01-02", "00:00")]
     assert not main.send_road_traffic_info(business_day, orbis_followup=True)
+
+
+def test_atsuta_spot_rows_render_on_actual_business_days(monkeypatch):
+    new_year_eve = road("2026-12-31", "23:00", "熱田神宮初詣交通規制（元日3時まで）", "スポット")
+    new_year_day = road("2027-01-01", "09:30", "熱田神宮初詣交通規制", "スポット")
+    monkeypatch.setattr(main, "load_road_google_sheet_events", lambda: [new_year_eve, new_year_day])
+
+    dec31, jan1 = date(2026, 12, 31), date(2027, 1, 1)
+    eve = main.build_road_message(main.load_road_events(dec31), dec31)
+    day = main.build_road_message(main.load_road_events(jan1), jan1)
+
+    assert "📌 スポット" in eve
+    assert "23:00〜 熱田神宮初詣交通規制（元日3時まで）" in eve
+    assert "09:30〜 熱田神宮初詣交通規制" in day
+    assert "元日3時まで" not in day
