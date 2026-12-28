@@ -345,11 +345,12 @@ def prepare_business_day_events(events, business_day):
         if _overnight_start(event)
     ]
 
-    def overnight_sort_key(event):
-        hour, minute, *seconds = map(int, str(event["time"]).strip().split(":"))
-        return hour, minute, next(iter(seconds), 0), event.get("venue", ""), event.get("title", "")
+    return dedupe_display_events(sort_events(daytime) + sorted(overnight, key=_overnight_sort_key))
 
-    return dedupe_display_events(sort_events(daytime) + sorted(overnight, key=overnight_sort_key))
+
+def _overnight_sort_key(event):
+    hour, minute, *seconds = map(int, str(event["time"]).strip().split(":"))
+    return hour, minute, next(iter(seconds), 0), event.get("venue", ""), event.get("title", "")
 
 
 def format_event_time(event, business_day=None):
@@ -469,13 +470,28 @@ def _filter_road_events_for_date(rows, target_strings):
     return events
 
 
+def _filter_road_business_day(rows, business_day):
+    tomorrow = business_day + timedelta(days=1)
+    today_strings = _road_target_strings(business_day)
+    tomorrow_strings = _road_target_strings(tomorrow)
+    candidates = _filter_road_events_for_date(rows, today_strings | tomorrow_strings)
+    return [
+        event for event in candidates
+        if event["date"] in (tomorrow_strings if _overnight_start(event) else today_strings)
+    ]
+
+
 def load_road_events(target_date, csv_path=ROAD_CSV_PATH):
     csv_path = Path(csv_path)
-    target_strings = _road_target_strings(target_date)
+    business_day = target_date
+    if isinstance(target_date, str):
+        business_day = datetime.strptime(normalize_date_text(target_date), "%Y-%m-%d").date()
+    elif isinstance(target_date, datetime):
+        business_day = target_date.date()
 
     if Path(csv_path) == ROAD_CSV_PATH:
         try:
-            sheet_events = _filter_road_events_for_date(load_road_google_sheet_events(), target_strings)
+            sheet_events = _filter_road_business_day(load_road_google_sheet_events(), business_day)
             logging.info("道路交通情報: Google Sheetsから取得 %s件", len(sheet_events))
             return sheet_events
         except Exception as exc:
@@ -489,7 +505,7 @@ def load_road_events(target_date, csv_path=ROAD_CSV_PATH):
 
     with open(csv_path, encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
-        return _filter_road_events_for_date(reader, target_strings)
+        return _filter_road_business_day(reader, business_day)
 
 
 
@@ -691,7 +707,12 @@ def build_road_message(events, target_date):
     message += target_date.strftime("%m月%d日") + f"（{weekday}）\n"
     message += "────────────\n"
 
-    grouped = group_road_events(events)
+    tomorrow = (target_date + timedelta(days=1)).isoformat()
+    overnight = [
+        event for event in events
+        if normalize_date_text(event.get("date")) == tomorrow and _overnight_start(event)
+    ]
+    grouped = group_road_events(event for event in events if event not in overnight)
     wrote_group = False
 
     for category in ROAD_CATEGORY_ORDER:
@@ -717,6 +738,18 @@ def build_road_message(events, target_date):
                 message += f"・{title}\n"
 
         wrote_group = True
+
+    if overnight:
+        if wrote_group:
+            message += "────────────\n"
+        message += "🌙 翌日早朝\n"
+        for event in sorted(overnight, key=_overnight_sort_key):
+            category = event.get("note", "") or "イベント"
+            icon = ROAD_CATEGORY_ICONS.get(category, "ℹ️")
+            message += f"{icon} {category} {format_event_time(event, target_date)}\n"
+            if event.get("venue"):
+                message += f"📍 {event['venue']}\n"
+            message += f"{event['title']}\n"
 
     message += "────────────\n"
     message += "※道路交通情報・オービス実績データは、あくまでも参考情報です。\n"
@@ -755,7 +788,14 @@ def _post_road_events(road_events, target_date):
 
 
 def _orbis_key(event):
-    return event["venue"], event["title"]
+    return normalize_date_text(event["date"]), event["venue"], event["title"]
+
+
+def _read_posted_orbis_keys(state_path, business_day):
+    return {
+        (business_day.isoformat(), *key) if len(key) == 2 else tuple(key)
+        for key in json.loads(state_path.read_text(encoding="utf-8"))
+    }
 
 
 def send_road_traffic_info(target_date, *, orbis_followup=False, scheduled=False):
@@ -782,10 +822,8 @@ def send_road_traffic_info(target_date, *, orbis_followup=False, scheduled=False
             if not state_path.exists():
                 logging.warning("オービス追報: 朝の道路投稿記録がないため送信スキップ")
                 return False
-            posted = {tuple(key) for key in json.loads(state_path.read_text(encoding="utf-8"))}
-            rows = _filter_road_events_for_date(
-                load_road_google_sheet_events(), _road_target_strings(target_date)
-            )
+            posted = _read_posted_orbis_keys(state_path, target_date)
+            rows = _filter_road_business_day(load_road_google_sheet_events(), target_date)
             fresh = {}
             for row in rows:
                 if row["note"] == "オービス" and _orbis_key(row) not in posted:
@@ -801,7 +839,7 @@ def send_road_traffic_info(target_date, *, orbis_followup=False, scheduled=False
                 return False
             posted = {_orbis_key(row) for row in rows if row["note"] == "オービス"}
             if state_path.exists():
-                posted.update(tuple(key) for key in json.loads(state_path.read_text(encoding="utf-8")))
+                posted.update(_read_posted_orbis_keys(state_path, target_date))
 
         temporary = state_path.with_suffix(".tmp")
         temporary.write_text(json.dumps(sorted(posted), ensure_ascii=False), encoding="utf-8")
