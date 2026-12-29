@@ -890,6 +890,8 @@ def main():
         for target in (today, today + timedelta(days=1)):
             for name, scrape in daily_scrapers:
                 rows, health_messages = scrape(page, target)
+                for row in rows:
+                    normalize_event_date(row, target)
                 events += rows
                 handle_scraper_health_messages(health_messages)
                 logging.info("%s取得完了: %s", name, target.date())
