@@ -44,6 +44,7 @@ from scrapers.utils.csv_events import (
 from scrapers.utils.google_sheet_events import (
     archive_old_road_rows,
     cleanup_old_cruise_rows,
+    is_road_police_pdf_import_complete,
     load_all_google_sheet_events,
     load_road_google_sheet_events,
     sync_cruise_csv_to_sheet,
@@ -819,6 +820,7 @@ def send_road_traffic_info(target_date, *, orbis_followup=False, scheduled=False
     state_path = LOG_DIR / f"road-orbis-{target_date.isoformat()}.json"
     with state_path.with_suffix(".lock").open("a") as lock:
         flock(lock, LOCK_EX)
+        police_pdf_complete = False
         if orbis_followup:
             completed_path = state_path.with_suffix(".done")
             if scheduled and completed_path.exists():
@@ -826,13 +828,23 @@ def send_road_traffic_info(target_date, *, orbis_followup=False, scheduled=False
             if not state_path.exists():
                 logging.warning("オービス追報: 朝の道路投稿記録がないため送信スキップ")
                 return False
+            if scheduled:
+                try:
+                    police_pdf_complete = is_road_police_pdf_import_complete(target_date)
+                except Exception:
+                    logging.exception("オービス追報: 取込管理を取得できないため次の枠でも確認")
             posted = _read_posted_orbis_keys(state_path, target_date)
             rows = _filter_road_business_day(load_road_google_sheet_events(), target_date)
             fresh = {}
             for row in rows:
                 if row["note"] == "オービス" and _orbis_key(row) not in posted:
                     fresh.setdefault(_orbis_key(row), row)
-            if not fresh or not _post_road_events(list(fresh.values()), target_date):
+            if not fresh:
+                if police_pdf_complete:
+                    completed_path.touch()
+                    logging.info("オービス追報: 県警PDF取込完了、未送信の追加なし")
+                return False
+            if not _post_road_events(list(fresh.values()), target_date):
                 return False
             posted.update(fresh)
             sent = True
@@ -848,7 +860,7 @@ def send_road_traffic_info(target_date, *, orbis_followup=False, scheduled=False
         temporary = state_path.with_suffix(".tmp")
         temporary.write_text(json.dumps(sorted(posted), ensure_ascii=False), encoding="utf-8")
         temporary.replace(state_path)
-        if scheduled and orbis_followup:
+        if police_pdf_complete:
             completed_path.touch()
         return sent
 

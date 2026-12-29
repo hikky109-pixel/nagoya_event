@@ -13,6 +13,8 @@ from scrapers.utils.road_validation import is_road_event_seasonally_valid
 
 COMMON_COLUMNS = ["date", "time", "end_time", "venue", "title", "source", "status", "note", "url"]
 ROAD_SHEET_NAME = "道路情報"
+ROAD_IMPORT_SHEET_NAME = "取込管理"
+ROAD_IMPORT_COLUMNS = ["対象月","出典","PDF URL","状態","完了日時（JST）"]
 ROAD_HISTORY_SHEET_NAME = "【過去】道路情報"
 CRUISE_SHEET_NAME = "クルーズ船"
 ASIA_SHEET_NAME = "アジア大会"
@@ -310,6 +312,36 @@ def _read_sheet_rows(service, spreadsheet_id, sheet_name):
         range=sheet_name,
     ).execute()
     return result.get("values", [])
+
+
+def is_road_police_pdf_import_complete(target_date):
+    url = f"https://docs.google.com/spreadsheets/d/{_default_spreadsheet_id()}/gviz/tq"
+    response = requests.get(
+        url,
+        params={"tqx": "out:csv", "sheet": ROAD_IMPORT_SHEET_NAME, "headers": 1},
+        timeout=15,
+    )
+    response.raise_for_status()
+    response.encoding = "utf-8-sig"
+    rows = list(csv.reader(io.StringIO(response.text)))
+    if not rows or rows[0] != ROAD_IMPORT_COLUMNS:
+        raise ValueError(f"{ROAD_IMPORT_SHEET_NAME}の見出しが一致しません")
+
+    month = target_date.strftime("%Y-%m")
+    matching = [row for row in rows[1:] if row[:2] == [month, "県警PDF"]]
+    if len(matching) != 1 or len(matching[0]) != len(ROAD_IMPORT_COLUMNS):
+        return False
+
+    _, _, pdf_url, status, completed_at = matching[0]
+    pdf = urlparse(pdf_url)
+    return (
+        status == "完了"
+        and bool(completed_at.strip())
+        and pdf.scheme == "https"
+        and pdf.hostname == "www.pref.aichi.jp"
+        and pdf.path.startswith("/police/")
+        and pdf.path.lower().endswith(".pdf")
+    )
 
 
 def _sheets_service():
