@@ -315,7 +315,15 @@ def _read_sheet_rows(service, spreadsheet_id, sheet_name):
 
 
 def is_road_police_pdf_import_complete(target_date):
-    rows = _read_sheet_rows(_sheets_service(), _default_spreadsheet_id(), f"'{ROAD_IMPORT_SHEET_NAME}'!A:E")
+    url = f"https://docs.google.com/spreadsheets/d/{_default_spreadsheet_id()}/gviz/tq"
+    response = requests.get(
+        url,
+        params={"tqx": "out:csv", "sheet": ROAD_IMPORT_SHEET_NAME, "headers": 1},
+        timeout=15,
+    )
+    response.raise_for_status()
+    response.encoding = "utf-8-sig"
+    rows = list(csv.reader(io.StringIO(response.text)))
     if not rows or rows[0] != ROAD_IMPORT_COLUMNS:
         raise ValueError(f"{ROAD_IMPORT_SHEET_NAME}の見出しが一致しません")
 
