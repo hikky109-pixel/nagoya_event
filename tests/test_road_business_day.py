@@ -101,8 +101,16 @@ def test_import_management_matches_month_source_and_completion(monkeypatch):
     pdf = "https://www.pref.aichi.jp/police/koutsu/ko-shidou/images/example.pdf"
     completed = ["2027-01", "県警PDF", pdf, "完了", "2026-12-29 17:00"]
     rows = [header, ["2027-01", "手動スポット", pdf, "完了", "2026-12-28 17:00"]]
-    monkeypatch.setattr(sheets, "_sheets_service", lambda: object())
-    monkeypatch.setattr(sheets, "_read_sheet_rows", lambda *_: rows)
+    def fetch_csv(url, *, params, timeout):
+        assert params == {"tqx": "out:csv", "sheet": "取込管理", "headers": 1}
+        output = sheets.io.StringIO()
+        sheets.csv.writer(output).writerows(rows)
+        response = sheets.requests.Response()
+        response.status_code = 200
+        response._content = output.getvalue().encode("utf-8")
+        return response
+
+    monkeypatch.setattr(sheets.requests, "get", fetch_csv)
 
     assert not sheets.is_road_police_pdf_import_complete(date(2027, 1, 1))
     rows.append(completed)
