@@ -1442,12 +1442,14 @@ def forward_railway_notification_to_muse(result: dict[str, Any], comment: str) -
         message["To"] = os.environ["MUSE_RAILWAY_TO"]
         message["Subject"] = f"[nagoya-railway] {notification_id}"
         message.set_content(body)
-        with smtplib.SMTP_SSL(
+        with smtplib.SMTP(
             os.environ["MUSE_SMTP_HOST"],
-            int(os.environ.get("MUSE_SMTP_PORT", "465")),
+            int(os.environ.get("MUSE_SMTP_PORT", "587")),
             timeout=8,
-            context=ssl.create_default_context(),
         ) as smtp:
+            smtp.ehlo()
+            smtp.starttls(context=ssl.create_default_context())
+            smtp.ehlo()
             smtp.login(sender, os.environ["MUSE_SMTP_PASSWORD"])
             smtp.send_message(message)
     except (KeyError, ValueError, OSError, smtplib.SMTPException) as exc:
