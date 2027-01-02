@@ -6,10 +6,14 @@ from __future__ import annotations
 import json
 import hashlib
 import re
+import os
+import smtplib
+import ssl
 import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, time, timedelta, timezone
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
@@ -1412,12 +1416,51 @@ def validate_railway_beta_comment(comment: str) -> tuple[bool, list[str]]:
     return (not errors, errors)
 
 
+def forward_railway_notification_to_muse(result: dict[str, Any], comment: str) -> None:
+    """Preview or forward an existing railway notification for Muse triage."""
+    mode = os.environ.get("MUSE_RAILWAY_MODE", "off")
+    if mode not in {"dry-run", "send"}:
+        return
+    if not comment or not result.get("railway_beta_notification") or not result.get("railway_notify_allowed"):
+        return
+
+    generated_at = result["generated_at"]
+    notification_id = hashlib.sha256(f"{generated_at}\n{comment}".encode()).hexdigest()[:24]
+    sources = sorted(set(result.get("railway_beta_source_urls", {}).values()) - {None, ""})
+    body = f"notification_id: {notification_id}\n確認時刻: {generated_at}\n\n{comment}"
+    if sources:
+        body += "\n\n出典:\n" + "\n".join(sources)
+
+    if mode == "dry-run":
+        print(f"[Muse railway dry-run]\n{body}")
+        return
+
+    try:
+        sender = os.environ["MUSE_SMTP_USER"]
+        message = EmailMessage()
+        message["From"] = sender
+        message["To"] = os.environ["MUSE_RAILWAY_TO"]
+        message["Subject"] = f"[nagoya-railway] {notification_id}"
+        message.set_content(body)
+        with smtplib.SMTP_SSL(
+            os.environ["MUSE_SMTP_HOST"],
+            int(os.environ.get("MUSE_SMTP_PORT", "465")),
+            timeout=8,
+            context=ssl.create_default_context(),
+        ) as smtp:
+            smtp.login(sender, os.environ["MUSE_SMTP_PASSWORD"])
+            smtp.send_message(message)
+    except (KeyError, ValueError, OSError, smtplib.SMTPException) as exc:
+        log(f"muse_railway_forward_failed: {notification_id} {type(exc).__name__}")
+
+
 def write_comment_result(result: dict[str, Any], comment: str) -> None:
     AI_DIR.mkdir(parents=True, exist_ok=True)
     TEXT_OUTPUT_PATH.write_text(comment + ("\n" if comment else ""), encoding="utf-8")
     with JSON_OUTPUT_PATH.open("w", encoding="utf-8") as f:
         json.dump(result, f, ensure_ascii=False, indent=2)
         f.write("\n")
+    forward_railway_notification_to_muse(result, comment)
 
 
 def call_ollama(prompt: str) -> dict[str, Any] | None:
