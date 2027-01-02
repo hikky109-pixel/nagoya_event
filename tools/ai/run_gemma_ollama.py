@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import hashlib
 import re
@@ -1416,31 +1417,36 @@ def validate_railway_beta_comment(comment: str) -> tuple[bool, list[str]]:
     return (not errors, errors)
 
 
-def forward_railway_notification_to_muse(result: dict[str, Any], comment: str) -> None:
+def forward_railway_notification_to_muse(
+    result: dict[str, Any], comment: str, *, test: bool = False
+) -> bool:
     """Preview or forward an existing railway notification for Muse triage."""
     mode = os.environ.get("MUSE_RAILWAY_MODE", "off")
     if mode not in {"dry-run", "send"}:
-        return
+        return False
     if not comment or not result.get("railway_beta_notification") or not result.get("railway_notify_allowed"):
-        return
+        return False
 
     generated_at = result["generated_at"]
     notification_id = hashlib.sha256(f"{generated_at}\n{comment}".encode()).hexdigest()[:24]
+    subject = f"[nagoya-railway] {notification_id}"
+    if test:
+        subject = f"[nagoya-railway] [TEST] {notification_id}"
     sources = sorted(set(result.get("railway_beta_source_urls", {}).values()) - {None, ""})
     body = f"notification_id: {notification_id}\n確認時刻: {generated_at}\n\n{comment}"
     if sources:
         body += "\n\n出典:\n" + "\n".join(sources)
 
     if mode == "dry-run":
-        print(f"[Muse railway dry-run]\n{body}")
-        return
+        print(f"[Muse railway dry-run]\nSubject: {subject}\n{body}")
+        return True
 
     try:
         sender = os.environ["MUSE_SMTP_USER"]
         message = EmailMessage()
         message["From"] = sender
         message["To"] = os.environ["MUSE_RAILWAY_TO"]
-        message["Subject"] = f"[nagoya-railway] {notification_id}"
+        message["Subject"] = subject
         message.set_content(body)
         with smtplib.SMTP(
             os.environ["MUSE_SMTP_HOST"],
@@ -1454,6 +1460,11 @@ def forward_railway_notification_to_muse(result: dict[str, Any], comment: str) -
             smtp.send_message(message)
     except (KeyError, ValueError, OSError, smtplib.SMTPException) as exc:
         log(f"muse_railway_forward_failed: {notification_id} {type(exc).__name__}")
+        return False
+
+    if test:
+        log(f"muse_railway_test_sent: {notification_id}")
+    return True
 
 
 def write_comment_result(result: dict[str, Any], comment: str) -> None:
@@ -2337,5 +2348,28 @@ def main() -> int:
     return 0
 
 
+def run_muse_railway_test(mode: str) -> int:
+    os.environ["MUSE_RAILWAY_MODE"] = mode
+    result = {
+        "generated_at": datetime.now(JST).isoformat(timespec="microseconds"),
+        "railway_beta_notification": True,
+        "railway_notify_allowed": True,
+    }
+    comment = (
+        "[TEST] 架空データ。名鉄本線 神宮前〜金山で上下線運転見合わせ。"
+        "復旧見込み未定。\n出典: テスト用ダミー"
+    )
+    return 0 if forward_railway_notification_to_muse(result, comment, test=True) else 1
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--test-railway",
+        nargs="?",
+        const="dry-run",
+        choices=("dry-run", "send"),
+        help="Muse鉄道通知のテスト。既定はプレビューのみ。",
+    )
+    args = parser.parse_args()
+    raise SystemExit(run_muse_railway_test(args.test_railway) if args.test_railway else main())
